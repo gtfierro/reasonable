@@ -3044,3 +3044,63 @@ fn test_set_base_triples_equivalence() {
 
     assert_eq!(incr, full_res, "Incremental set_base_triples should match full materialization");
 }
+
+#[test]
+fn test_set_base_triples_repeated_additions_stay_incremental() {
+    // After an additions-only set_base_triples() + reason(), the base must not
+    // contain duplicates: otherwise the next diff mistakes them for removals and
+    // forces a full re-materialization although nothing was removed.
+    let mut r = Reasoner::new();
+    let mut base = vec![("urn:A", RDFS_SUBCLASSOF, "urn:B")];
+    r.set_base_triples(make_test_triples(base.clone()));
+    r.reason();
+
+    for x in ["urn:x1", "urn:x2", "urn:x3", "urn:x4"] {
+        base.push((x, RDF_TYPE, "urn:A"));
+        let needs_full = r.set_base_triples(make_test_triples(base.clone()));
+        assert!(
+            !needs_full,
+            "Adding <{x}> only adds triples: it must not require full re-materialization"
+        );
+        r.reason();
+    }
+
+    // Setting the same base again is a no-op
+    assert!(!r.set_base_triples(make_test_triples(base.clone())));
+
+    let res = r.get_triples_string();
+    for x in ["urn:x1", "urn:x2", "urn:x3", "urn:x4"] {
+        assert!(res.contains(&(format!("<{x}>"), wrap!(RDF_TYPE), "<urn:B>".to_string())));
+    }
+}
+
+#[test]
+fn test_prp_fp_several_subjects() -> Result<(), String> {
+    // owl:sameAs must only be inferred between objects of the *same* subject,
+    // including when the functional property has many subjects.
+    let mut r = Reasoner::new();
+    r.load_triples_str(vec![
+        ("urn:PRED", RDF_TYPE, OWL_FUNCPROP),
+        ("urn:SUB_1", "urn:PRED", "urn:O1a"),
+        ("urn:SUB_1", "urn:PRED", "urn:O1b"),
+        ("urn:SUB_2", "urn:PRED", "urn:O2a"),
+        ("urn:SUB_2", "urn:PRED", "urn:O2b"),
+        ("urn:SUB_3", "urn:PRED", "urn:O3"),
+    ]);
+    r.reason();
+    let res = r.get_triples_string();
+    let same =
+        |a: &str, b: &str| res.contains(&(format!("<{a}>"), wrap!(OWL_SAMEAS), format!("<{b}>")));
+    assert!(same("urn:O1a", "urn:O1b") && same("urn:O1b", "urn:O1a"));
+    assert!(same("urn:O2a", "urn:O2b") && same("urn:O2b", "urn:O2a"));
+    for (a, b) in [
+        ("urn:O1a", "urn:O2a"),
+        ("urn:O1a", "urn:O2b"),
+        ("urn:O1b", "urn:O2a"),
+        ("urn:O1a", "urn:O3"),
+        ("urn:O2b", "urn:O3"),
+    ] {
+        assert!(!same(a, b) && !same(b, a), "{a} and {b} must not be sameAs");
+    }
+    Ok(())
+}

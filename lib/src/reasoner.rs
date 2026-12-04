@@ -354,7 +354,7 @@ pub struct Reasoner {
     prp_dom: Variable<(URI, URI)>,
     prp_rng: Variable<(URI, URI)>,
     prp_fp_1: Variable<(URI, ())>,
-    prp_fp_2: Variable<KeyedTriple>,
+    prp_fp_2: Variable<((URI, URI), URI)>,
     prp_ifp_1: Variable<(URI, ())>,
     prp_ifp_2: Variable<((URI, URI), URI)>,
     prp_spo1_1: Variable<(URI, URI)>,
@@ -509,7 +509,7 @@ impl Reasoner {
         let prp_dom = iter1.variable::<(URI, URI)>("prp_dom");
         let prp_rng = iter1.variable::<(URI, URI)>("prp_rng");
         let prp_fp_1 = iter1.variable::<(URI, ())>("prp_fp_1");
-        let prp_fp_2 = iter1.variable::<KeyedTriple>("prp_fp_2");
+        let prp_fp_2 = iter1.variable::<((URI, URI), URI)>("prp_fp_2");
         let prp_ifp_1 = iter1.variable::<(URI, ())>("prp_ifp_1");
         let prp_ifp_2 = iter1.variable::<((URI, URI), URI)>("prp_ifp_2");
         let prp_spo1_1 = iter1.variable::<(URI, URI)>("prp_spo1_1");
@@ -917,8 +917,13 @@ impl Reasoner {
         new_base.sort_unstable();
         new_base.dedup();
 
-        // Sort old base for diff
+        // Sort old base for diff. Also dedup it: the base may contain duplicates,
+        // e.g. after an additions-only call, whose triples are stored in the base
+        // here and appended again by the incremental reason(). Duplicates would
+        // otherwise be mistaken for removals below, forcing a needless full
+        // re-materialization.
         self.base.sort_unstable();
+        self.base.dedup();
 
         // Compute diff via linear merge of two sorted vecs
         let mut added: Vec<KeyedTriple> = Vec::new();
@@ -1565,19 +1570,16 @@ impl Reasoner {
                     &self.owl_funcprop_relation,
                     |&_, &p, &()| (p, ()),
                 );
-                self.prp_fp_2
-                    .from_join(&self.prp_fp_1, &self.pso, |&p, &(), &(x, y1)| (p, (x, y1)));
+                self.prp_fp_2.from_join(&self.prp_fp_1, &self.pso, |&p, &(), &(x, y)| {
+                    ((p, x), y)
+                });
+                // Join on property and subject so only objects that share both infer
+                // owl:sameAs (mirrors prp-ifp). Joining on the property alone produced
+                // k^2 tuples per functional property (k = number of its triples).
                 self.all_triples_input.from_join(
                     &self.prp_fp_2,
-                    &self.pso,
-                    |&p, &(x1, y1), &(x2, y2)| {
-                        // if x1 and x2 are the same, then emit y1 and y2 are the same
-                        if (x1 == x2) {
-                            (y1, (owlsameas_node, y2))
-                        } else {
-                            (0, (0, 0))
-                        }
-                    },
+                    &self.prp_fp_2,
+                    |_, &y1, &y2| (y1, (owlsameas_node, y2)),
                 );
 
                 // prp-ifp
