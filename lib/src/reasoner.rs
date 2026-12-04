@@ -917,8 +917,13 @@ impl Reasoner {
         new_base.sort_unstable();
         new_base.dedup();
 
-        // Sort old base for diff
+        // Sort old base for diff. Also dedup it: the base may contain duplicates,
+        // e.g. after an additions-only call, whose triples are stored in the base
+        // here and appended again by the incremental reason(). Duplicates would
+        // otherwise be mistaken for removals below, forcing a needless full
+        // re-materialization.
         self.base.sort_unstable();
+        self.base.dedup();
 
         // Compute diff via linear merge of two sorted vecs
         let mut added: Vec<KeyedTriple> = Vec::new();
