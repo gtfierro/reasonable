@@ -1339,9 +1339,14 @@ impl Reasoner {
 
             while self.iter1.changed() {
                 // all individuals are owl:Things
+                let owlthing_index = &self.index;
                 self.all_triples_input
                     .from_map(&self.spo, |&(s, (_p, _o))| {
-                        (s, (rdftype_node, owlthing_node))
+                        if matches!(owlthing_index.get(s), Some(Term::Literal(_))) {
+                            (0, (0, 0))
+                        } else {
+                            (s, (rdftype_node, owlthing_node))
+                        }
                     });
 
                 self.spo
@@ -1387,10 +1392,17 @@ impl Reasoner {
                     &self.rdfs_range_relation,
                     |&_, &(pred, domain_class), &()| (pred, domain_class),
                 );
+                let prp_rng_index = &self.index;
                 self.all_triples_input.from_join(
                     &self.prp_rng,
                     &self.pso,
-                    |&tpred, &class, &(sub, obj)| (obj, (rdftype_node, class)),
+                    |&tpred, &class, &(sub, obj)| {
+                        if matches!(prp_rng_index.get(obj), Some(Term::Literal(_))) {
+                            (0, (0, 0))
+                        } else {
+                            (obj, (rdftype_node, class))
+                        }
+                    },
                 );
 
                 self.owl_inv1
